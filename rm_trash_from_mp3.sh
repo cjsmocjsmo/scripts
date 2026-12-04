@@ -65,6 +65,17 @@ find . -name "*.flac" -exec metaflac --remove-tag=DATE \
 	--remove-tag='MEDIATYPE' \
 	--remove-tag='STYLE' \
 	--remove-tag='COUNTRY' \
+	--remove-tag='YEAR' \
+	--remove-tag='WEBSITE' \
+	--remove-tag='UPC' \
+	--remove-tag='CONTENTGROUP' \
+	--remove-tag='VTSU' \
+	--remove-tag='ENCODEDBY' \
+	--remove-tag='UPLOADER' \
+	--remove-tag='CREDITS' \
+	--remove-tag='PROVIDER' \
+	--remove-tag='PMEDIA' \
+	--remove-tag='EXPLICIT' \
 	--remove-tag='WORK' {} +
 
 rename -n 's/^(\d+)[.\-\s]+\s*(.*?)\.flac$/ my $num = $1; my $t = $2; $t =~ s{ }{_}g; "1_${num}_-_Van_Halen_-_A_Differnt_Kind_Of_Truth_-_$t.flac"/e' *.flac
@@ -80,6 +91,8 @@ find . -name "*.flac" -exec metaflac --remove-tag=ARTIST \
 	--set-tag=ALBUM="Burnin Sky" {} +
 
 metaflac --export-tags-to=- file.flac
+
+rename -n 's/(^|_)([a-z])/$1\U$2/g' *.flac
 
 rename -n 's{^(\d{2}) - (.+)\.flac$}{ "1_" . $1 . "_-_The_Moody_Blues_-_The_Present_-_" . join("_", map { ucfirst } split(" ", $2)) . ".flac" }e' *.flac
 
