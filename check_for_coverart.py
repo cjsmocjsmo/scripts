@@ -21,11 +21,15 @@ def has_embedded_cover(filepath):
 
 def check_directory(directory):
     for root, _, files in os.walk(directory):
+        has_audio = False
         for file in files:
             if file.lower().endswith(('.mp3', '.flac')):
+                has_audio = True
                 filepath = os.path.join(root, file)
                 if not has_embedded_cover(filepath):
                     print(filepath)
+        if has_audio and not any(file.endswith('.jpg') for file in files):
+            print(f"Missing cover art image: {root}")
 
 if __name__ == "__main__":
     # Pass the folder path as an argument, or default to current directory
