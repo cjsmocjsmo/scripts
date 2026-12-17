@@ -132,4 +132,7 @@ find . -name "*.mp3" -exec eyeD3 \
     --remove-frame PRIV \
     --remove-frame TDRL \
     --remove-frame TENC \
+    --remove-frame TDEN \
+    --remove-frame WCOM \
+    --remove-frame WXXX \
     --remove-frame RGAD {} +
