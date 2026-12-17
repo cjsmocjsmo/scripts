@@ -13,10 +13,12 @@ import firstletter
 
 class FirstLetterTests(unittest.TestCase):
     def test_word_initials(self):
-        for value in ("AC/DC", "Don't Stop", "Édith Piaf", "123", "日本語"):
+        for value in ("AC/DC", "Don't Stop", "Édith Piaf", "123", "日本語",
+                      "Beethovens 9th Symphony", "2pac", "123abc"):
             with self.subTest(value=value):
                 self.assertFalse(firstletter.has_uncapitalized_word(value))
-        for value in ("The song", "Rock-and-Roll", "(hello)", "Édith piaf"):
+        for value in ("The song", "Rock-and-Roll", "(hello)", "Édith piaf",
+                      "9th symphony", "the 9th Symphony", "1st-violin"):
             with self.subTest(value=value):
                 self.assertTrue(firstletter.has_uncapitalized_word(value))
 
@@ -32,9 +34,9 @@ class FirstLetterTests(unittest.TestCase):
                 open(path, "w").close()
 
             mp3_tags = {
-                mp3: {"albumartist": ["Good Name", "another Artist"],
+                mp3: {"albumartist": ["Good Name", "another 9th Artist"],
                       "title": ["Good Title", "Bad title"]},
-                valid: {"albumartist": ["AC/DC"], "title": ["Don't Stop"]},
+                valid: {"albumartist": ["Artist 2pac"], "title": ["Beethovens 9th Symphony"]},
             }
             with patch.object(firstletter, "EasyID3", side_effect=mp3_tags.get), \
                  patch.object(firstletter, "FLAC", return_value={"title": ["bad Song"]}), \
@@ -43,7 +45,7 @@ class FirstLetterTests(unittest.TestCase):
 
             report = output.getvalue()
             self.assertIn(f"File: {mp3}", report)
-            self.assertIn("Album Artist: another Artist", report)
+            self.assertIn("Album Artist: another 9th Artist", report)
             self.assertIn("Title: Bad title", report)
             self.assertIn(f"File: {flac}", report)
             self.assertIn("Title: bad Song", report)

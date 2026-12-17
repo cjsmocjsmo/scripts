@@ -10,12 +10,12 @@ from mutagen.easyid3 import EasyID3
 from mutagen.flac import FLAC
 
 
-WORD_PATTERN = re.compile(r"[^\W\d_]+(?:['’][^\W\d_]+)*")
+WORD_PATTERN = re.compile(r"[^\W_]+(?:['’][^\W_]+)*")
 TAG_NAMES = (("albumartist", "Album Artist"), ("title", "Title"))
 
 
 def has_uncapitalized_word(value: str) -> bool:
-    """Check word initials without changing the rest of each word."""
+    """Check word initials, ignoring words that start with a number."""
     return any(match.group()[0].islower() for match in WORD_PATTERN.finditer(value))
 
 
