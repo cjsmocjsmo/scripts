@@ -32,7 +32,7 @@ def capitalize_word_initials(value: str) -> str:
     return WORD_PATTERN.sub(capitalize, value)
 
 
-def walk_and_report(root_dir: str) -> int:
+def walk_and_report(root_dir: str, *, correct: bool) -> int:
     errors = 0
 
     def report_walk_error(error: OSError) -> None:
@@ -49,6 +49,15 @@ def walk_and_report(root_dir: str) -> int:
             path = os.path.join(current_dir, filename)
             try:
                 audio = FLAC(path) if ext == ".flac" else EasyID3(path)
+                if not correct:
+                    if any(
+                        has_uncapitalized_word(value)
+                        for key, _ in TAG_NAMES
+                        for value in audio.get(key, [])
+                    ):
+                        print(path)
+                    continue
+
                 changes = []
                 for key, label in TAG_NAMES:
                     values = audio.get(key, [])
@@ -81,15 +90,20 @@ def walk_and_report(root_dir: str) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Correct and save word initials in artist, album, and title tags."
+        description="Report or correct word initials in artist, album, and title tags."
     )
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("-c", "--correct", action="store_true",
+                      help="correct and save tags")
+    mode.add_argument("-r", "--report", action="store_true",
+                      help="report affected files without changing them")
     parser.add_argument("directory", nargs="?", default=".", help="directory to scan")
     args = parser.parse_args()
 
     if not os.path.isdir(args.directory):
         print(f"Error: '{args.directory}' is not a valid directory.", file=sys.stderr)
         return 1
-    return 1 if walk_and_report(args.directory) else 0
+    return 1 if walk_and_report(args.directory, correct=args.correct) else 0
 
 
 if __name__ == "__main__":

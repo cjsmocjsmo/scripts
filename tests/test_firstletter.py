@@ -2,6 +2,8 @@ import contextlib
 import io
 import os
 import struct
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
@@ -62,7 +64,7 @@ class FirstLetterTests(unittest.TestCase):
             with patch.object(firstletter, "EasyID3", side_effect=mp3_tags.get), \
                  patch.object(firstletter, "FLAC", return_value=flac_tags), \
                  contextlib.redirect_stdout(io.StringIO()) as output:
-                self.assertEqual(firstletter.walk_and_report(directory), 0)
+                self.assertEqual(firstletter.walk_and_report(directory, correct=True), 0)
 
             report = output.getvalue()
             self.assertIn(f"File: {mp3}", report)
@@ -83,6 +85,7 @@ class FirstLetterTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             mp3_path = os.path.join(directory, "track.mp3")
             flac_path = os.path.join(directory, "track.flac")
+            valid_path = os.path.join(directory, "valid.mp3")
             tags = EasyID3()
             tags["artist"] = ["some artist", "another artist"]
             tags["albumartist"] = "album artist"
@@ -90,6 +93,10 @@ class FirstLetterTests(unittest.TestCase):
             tags["title"] = "a Good Song"
             tags["genre"] = "do not change"
             tags.save(mp3_path)
+            valid_tags = EasyID3()
+            valid_tags["title"] = "Valid Title"
+            valid_tags["albumartist"] = "uncapitalized album artist"
+            valid_tags.save(valid_path)
 
             streaminfo = (b"\x00\x10\x00\x10" + bytes(6)
                           + struct.pack(">Q", (44100 << 44) | (15 << 36))
@@ -104,8 +111,26 @@ class FirstLetterTests(unittest.TestCase):
             flac_tags["genre"] = "do not change"
             flac_tags.save()
 
-            with contextlib.redirect_stdout(io.StringIO()):
-                self.assertEqual(firstletter.walk_and_report(directory), 0)
+            script = os.path.abspath(firstletter.__file__)
+            original_bytes = {}
+            for path in (mp3_path, flac_path, valid_path):
+                with open(path, "rb") as file:
+                    original_bytes[path] = file.read()
+            report = subprocess.run(
+                [sys.executable, script, "-r"], cwd=directory,
+                capture_output=True, text=True, check=True,
+            )
+            self.assertEqual(set(report.stdout.splitlines()), {"./track.mp3", "./track.flac"})
+            for path in (mp3_path, flac_path, valid_path):
+                with open(path, "rb") as file:
+                    self.assertEqual(file.read(), original_bytes[path])
+
+            correction = subprocess.run(
+                [sys.executable, script, "-c", directory],
+                capture_output=True, text=True, check=True,
+            )
+            self.assertIn(f"File: {mp3_path}", correction.stdout)
+            self.assertIn(f"File: {flac_path}", correction.stdout)
             for tags in (EasyID3(mp3_path), FLAC(flac_path)):
                 self.assertEqual(tags["artist"], ["Some Artist", "Another Artist"])
                 self.assertEqual(tags["albumartist"], ["album artist"])
@@ -114,18 +139,47 @@ class FirstLetterTests(unittest.TestCase):
                 self.assertEqual(tags["genre"], ["do not change"])
 
             with contextlib.redirect_stdout(io.StringIO()) as output:
-                self.assertEqual(firstletter.walk_and_report(directory), 0)
+                self.assertEqual(firstletter.walk_and_report(directory, correct=True), 0)
             self.assertEqual(output.getvalue(), "")
+
+    def test_cli_mode_selection_and_help(self):
+        script = os.path.abspath(firstletter.__file__)
+        for arguments in ([], ["-c", "-r"]):
+            with self.subTest(arguments=arguments):
+                result = subprocess.run(
+                    [sys.executable, script, *arguments],
+                    capture_output=True, text=True,
+                )
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("error:", result.stderr)
+
+        result = subprocess.run(
+            [sys.executable, script, "--help"], capture_output=True, text=True,
+        )
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("-c", result.stdout)
+        self.assertIn("-r", result.stdout)
+        self.assertIn("without changing", result.stdout)
+
+        with tempfile.TemporaryDirectory() as directory:
+            missing = os.path.join(directory, "missing")
+            result = subprocess.run(
+                [sys.executable, script, "-r", missing], capture_output=True, text=True,
+            )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("not a valid directory", result.stderr)
 
     def test_errors_are_reported(self):
         with tempfile.TemporaryDirectory() as directory:
             path = os.path.join(directory, "broken.flac")
             open(path, "w").close()
-            with patch.object(firstletter, "FLAC", side_effect=MutagenError("bad audio")), \
-                 contextlib.redirect_stderr(io.StringIO()) as errors:
-                self.assertEqual(firstletter.walk_and_report(directory), 1)
-            self.assertIn(path, errors.getvalue())
-            self.assertIn("bad audio", errors.getvalue())
+            for correct in (False, True):
+                with self.subTest(correct=correct), \
+                     patch.object(firstletter, "FLAC", side_effect=MutagenError("bad audio")), \
+                     contextlib.redirect_stderr(io.StringIO()) as errors:
+                    self.assertEqual(firstletter.walk_and_report(directory, correct=correct), 1)
+                self.assertIn(path, errors.getvalue())
+                self.assertIn("bad audio", errors.getvalue())
 
     def test_save_errors_are_reported_without_claiming_success(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -136,7 +190,7 @@ class FirstLetterTests(unittest.TestCase):
             with patch.object(firstletter, "EasyID3", return_value=tags), \
                  contextlib.redirect_stdout(io.StringIO()) as output, \
                  contextlib.redirect_stderr(io.StringIO()) as errors:
-                self.assertEqual(firstletter.walk_and_report(directory), 1)
+                self.assertEqual(firstletter.walk_and_report(directory, correct=True), 1)
             self.assertEqual(output.getvalue(), "")
             self.assertIn(f"Error saving {path}", errors.getvalue())
             self.assertIn("permission denied", errors.getvalue())
@@ -148,7 +202,7 @@ class FirstLetterTests(unittest.TestCase):
 
         with patch.object(firstletter.os, "walk", side_effect=fail_walk), \
              contextlib.redirect_stderr(io.StringIO()) as errors:
-            self.assertEqual(firstletter.walk_and_report("."), 1)
+            self.assertEqual(firstletter.walk_and_report(".", correct=True), 1)
         self.assertIn("access denied", errors.getvalue())
 
 
