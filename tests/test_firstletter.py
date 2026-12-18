@@ -1,14 +1,22 @@
 import contextlib
 import io
 import os
+import struct
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from mutagen import MutagenError
 from mutagen.easyid3 import EasyID3
+from mutagen.flac import FLAC
 
 import firstletter
+
+
+class Tags(dict):
+    def __init__(self, values):
+        super().__init__(values)
+        self.save = Mock()
 
 
 class FirstLetterTests(unittest.TestCase):
@@ -22,7 +30,17 @@ class FirstLetterTests(unittest.TestCase):
             with self.subTest(value=value):
                 self.assertTrue(firstletter.has_uncapitalized_word(value))
 
-    def test_walk_reports_all_values_and_only_matching_files(self):
+    def test_capitalize_word_initials(self):
+        for original, expected in (
+            ("the 1st movement", "The 1st Movement"),
+            ("Rock-and-Roll (hello)", "Rock-And-Roll (Hello)"),
+            ("élan don't STOP", "Élan Don't STOP"),
+            ("2pac 123abc 1st-violin", "2pac 123abc 1st-Violin"),
+        ):
+            with self.subTest(value=original):
+                self.assertEqual(firstletter.capitalize_word_initials(original), expected)
+
+    def test_walk_corrects_all_values_and_only_matching_files(self):
         with tempfile.TemporaryDirectory() as directory:
             nested = os.path.join(directory, "nested")
             os.mkdir(nested)
@@ -34,35 +52,70 @@ class FirstLetterTests(unittest.TestCase):
                 open(path, "w").close()
 
             mp3_tags = {
-                mp3: {"albumartist": ["Good Name", "another 9th Artist"],
-                      "title": ["Good Title", "Bad title"]},
-                valid: {"albumartist": ["Artist 2pac"], "title": ["Beethovens 9th Symphony"]},
+                mp3: Tags({"artist": ["some artist"], "album": ["an album"],
+                           "albumartist": ["Good Name", "another 9th Artist"],
+                           "title": ["Good Title", "Bad title"]}),
+                valid: Tags({"albumartist": ["uncapitalized album artist"],
+                             "title": ["Beethovens 9th Symphony"]}),
             }
+            flac_tags = Tags({"title": ["bad Song"]})
             with patch.object(firstletter, "EasyID3", side_effect=mp3_tags.get), \
-                 patch.object(firstletter, "FLAC", return_value={"title": ["bad Song"]}), \
+                 patch.object(firstletter, "FLAC", return_value=flac_tags), \
                  contextlib.redirect_stdout(io.StringIO()) as output:
                 self.assertEqual(firstletter.walk_and_report(directory), 0)
 
             report = output.getvalue()
             self.assertIn(f"File: {mp3}", report)
-            self.assertIn("Album Artist: another 9th Artist", report)
-            self.assertIn("Title: Bad title", report)
+            self.assertIn("Artist: some artist -> Some Artist", report)
+            self.assertIn("Album: an album -> An Album", report)
+            self.assertNotIn("Album Artist:", report)
+            self.assertIn("Title: Bad title -> Bad Title", report)
             self.assertIn(f"File: {flac}", report)
-            self.assertIn("Title: bad Song", report)
+            self.assertIn("Title: bad Song -> Bad Song", report)
             self.assertNotIn(valid, report)
             self.assertNotIn(ignored, report)
+            self.assertEqual(mp3_tags[mp3]["albumartist"], ["Good Name", "another 9th Artist"])
+            mp3_tags[mp3].save.assert_called_once_with()
+            flac_tags.save.assert_called_once_with()
+            mp3_tags[valid].save.assert_not_called()
 
-    def test_reads_real_mp3_id3_tags(self):
+    def test_saves_real_mp3_and_flac_tags(self):
         with tempfile.TemporaryDirectory() as directory:
-            path = os.path.join(directory, "track.mp3")
+            mp3_path = os.path.join(directory, "track.mp3")
+            flac_path = os.path.join(directory, "track.flac")
             tags = EasyID3()
-            tags["albumartist"] = "Some artist"
-            tags["title"] = "A Good Song"
-            tags.save(path)
+            tags["artist"] = ["some artist", "another artist"]
+            tags["albumartist"] = "album artist"
+            tags["album"] = "the 1st album"
+            tags["title"] = "a Good Song"
+            tags["genre"] = "do not change"
+            tags.save(mp3_path)
+
+            streaminfo = (b"\x00\x10\x00\x10" + bytes(6)
+                          + struct.pack(">Q", (44100 << 44) | (15 << 36))
+                          + bytes(16))
+            with open(flac_path, "wb") as file:
+                file.write(b"fLaC\x80\x00\x00\x22" + streaminfo)
+            flac_tags = FLAC(flac_path)
+            flac_tags["artist"] = ["some artist", "another artist"]
+            flac_tags["albumartist"] = "album artist"
+            flac_tags["album"] = "the 1st album"
+            flac_tags["title"] = "a Good Song"
+            flac_tags["genre"] = "do not change"
+            flac_tags.save()
+
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(firstletter.walk_and_report(directory), 0)
+            for tags in (EasyID3(mp3_path), FLAC(flac_path)):
+                self.assertEqual(tags["artist"], ["Some Artist", "Another Artist"])
+                self.assertEqual(tags["albumartist"], ["album artist"])
+                self.assertEqual(tags["album"], ["The 1st Album"])
+                self.assertEqual(tags["title"], ["A Good Song"])
+                self.assertEqual(tags["genre"], ["do not change"])
+
             with contextlib.redirect_stdout(io.StringIO()) as output:
                 self.assertEqual(firstletter.walk_and_report(directory), 0)
-            self.assertIn("Album Artist: Some artist", output.getvalue())
-            self.assertNotIn("Title:", output.getvalue())
+            self.assertEqual(output.getvalue(), "")
 
     def test_errors_are_reported(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -73,6 +126,20 @@ class FirstLetterTests(unittest.TestCase):
                 self.assertEqual(firstletter.walk_and_report(directory), 1)
             self.assertIn(path, errors.getvalue())
             self.assertIn("bad audio", errors.getvalue())
+
+    def test_save_errors_are_reported_without_claiming_success(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "track.mp3")
+            open(path, "w").close()
+            tags = Tags({"title": ["a song"]})
+            tags.save.side_effect = OSError("permission denied")
+            with patch.object(firstletter, "EasyID3", return_value=tags), \
+                 contextlib.redirect_stdout(io.StringIO()) as output, \
+                 contextlib.redirect_stderr(io.StringIO()) as errors:
+                self.assertEqual(firstletter.walk_and_report(directory), 1)
+            self.assertEqual(output.getvalue(), "")
+            self.assertIn(f"Error saving {path}", errors.getvalue())
+            self.assertIn("permission denied", errors.getvalue())
 
     def test_directory_walk_errors_are_reported(self):
         def fail_walk(root, onerror):

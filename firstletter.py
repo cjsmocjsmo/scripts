@@ -11,12 +11,25 @@ from mutagen.flac import FLAC
 
 
 WORD_PATTERN = re.compile(r"[^\W_]+(?:['’][^\W_]+)*")
-TAG_NAMES = (("albumartist", "Album Artist"), ("title", "Title"))
+TAG_NAMES = (
+    ("artist", "Artist"),
+    ("album", "Album"),
+    ("title", "Title"),
+)
 
 
 def has_uncapitalized_word(value: str) -> bool:
     """Check word initials, ignoring words that start with a number."""
     return any(match.group()[0].islower() for match in WORD_PATTERN.finditer(value))
+
+
+def capitalize_word_initials(value: str) -> str:
+    """Capitalize lowercase word initials without changing the rest of each word."""
+    def capitalize(match: re.Match) -> str:
+        word = match.group()
+        return word[0].upper() + word[1:] if word[0].islower() else word
+
+    return WORD_PATTERN.sub(capitalize, value)
 
 
 def walk_and_report(root_dir: str) -> int:
@@ -36,28 +49,39 @@ def walk_and_report(root_dir: str) -> int:
             path = os.path.join(current_dir, filename)
             try:
                 audio = FLAC(path) if ext == ".flac" else EasyID3(path)
-                invalid_tags = [
-                    (label, value)
-                    for key, label in TAG_NAMES
-                    for value in audio.get(key, [])
-                    if has_uncapitalized_word(value)
-                ]
+                changes = []
+                for key, label in TAG_NAMES:
+                    values = audio.get(key, [])
+                    corrected = [capitalize_word_initials(value) for value in values]
+                    if corrected != values:
+                        audio[key] = corrected
+                        changes.extend(
+                            (label, original, updated)
+                            for original, updated in zip(values, corrected)
+                            if original != updated
+                        )
             except (MutagenError, OSError) as error:
                 errors += 1
                 print(f"Error reading {path}: {error}", file=sys.stderr)
                 continue
 
-            if invalid_tags:
+            if changes:
+                try:
+                    audio.save()
+                except (MutagenError, OSError) as error:
+                    errors += 1
+                    print(f"Error saving {path}: {error}", file=sys.stderr)
+                    continue
                 print(f"File: {path}")
-                for label, value in invalid_tags:
-                    print(f"  {label}: {value}")
+                for label, original, updated in changes:
+                    print(f"  {label}: {original} -> {updated}")
 
     return errors
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Report MP3 and FLAC tags with uncapitalized words."
+        description="Correct and save word initials in artist, album, and title tags."
     )
     parser.add_argument("directory", nargs="?", default=".", help="directory to scan")
     args = parser.parse_args()
