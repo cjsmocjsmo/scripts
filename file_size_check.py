@@ -26,6 +26,13 @@ def raise_walk_error(error):
     raise error
 
 
+def human_size(size):
+    for unit, divisor in (("GB", BYTES_PER_GB), ("MB", 1_000_000), ("KB", 1_000)):
+        if size >= divisor:
+            return f"{Decimal(size) / divisor:.2f} {unit}"
+    return f"{size} B"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("size_limit", type=size_limit, help="size limit in GB (1 GB = 1,000,000,000 bytes)")
@@ -44,7 +51,7 @@ def main():
                 info = os.stat(path)
                 size_gb = Decimal(info.st_size) / BYTES_PER_GB
                 if stat.S_ISREG(info.st_mode) and size_gb > args.size_limit:
-                    print(f"{path}: {info.st_size} bytes")
+                    print(f"{path}: {human_size(info.st_size)}")
     except OSError as error:
         print(f"Error scanning files: {error}", file=sys.stderr)
         return 1

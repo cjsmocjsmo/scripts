@@ -36,8 +36,8 @@ class FileSizeCheckTests(unittest.TestCase):
                 capture_output=True, text=True, check=True,
             )
             self.assertEqual(set(result.stdout.splitlines()), {
-                f"{root / 'large.mkv'}: 1250000001 bytes",
-                f"{nested / 'large.MP4'}: 1500000000 bytes",
+                f"{root / 'large.mkv'}: 1.25 GB",
+                f"{nested / 'large.MP4'}: 1.50 GB",
             })
 
     def test_limit_with_high_precision(self):
@@ -49,7 +49,26 @@ class FileSizeCheckTests(unittest.TestCase):
                 [sys.executable, str(SCRIPT), "0.99999999999999999999999999999", directory],
                 capture_output=True, text=True, check=True,
             )
-            self.assertEqual(result.stdout.strip(), f"{path}: 1000000000 bytes")
+            self.assertEqual(result.stdout.strip(), f"{path}: 1.00 GB")
+
+    def test_human_readable_sizes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name, size in (("tiny.mkv", 12), ("small.avi", 1_500),
+                               ("medium.mp4", 1_500_000), ("large.mkv", 1_500_000_000)):
+                with (root / name).open("wb") as file:
+                    file.truncate(size)
+
+            result = subprocess.run(
+                [sys.executable, str(SCRIPT), "0", directory],
+                capture_output=True, text=True, check=True,
+            )
+            self.assertEqual(set(result.stdout.splitlines()), {
+                f"{root / 'tiny.mkv'}: 12 B",
+                f"{root / 'small.avi'}: 1.50 KB",
+                f"{root / 'medium.mp4'}: 1.50 MB",
+                f"{root / 'large.mkv'}: 1.50 GB",
+            })
 
     def test_invalid_arguments_and_directory(self):
         with tempfile.TemporaryDirectory() as directory:
