@@ -76,6 +76,10 @@ find . -name "*.flac" -exec metaflac --remove-tag=DATE \
 	--remove-tag='PROVIDER' \
 	--remove-tag='PMEDIA' \
 	--remove-tag='EXPLICIT' \
+ 	--remove-tag='COMPILATION' \
+	--remove-tag='WWWAUDIOSOURCE' \
+	--remove-tag='LYRICIST' \
+	--remove-tag='WWWAUDIOFILE' \
 	--remove-tag='WORK' {} +
 
 
