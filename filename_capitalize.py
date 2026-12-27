@@ -11,7 +11,7 @@ import uuid
 from pathlib import Path
 
 SUPPORTED_EXTENSIONS = {".mp3", ".flac"}
-WORD_START_RE = re.compile(r"(?<!\w)(\w)")
+WORD_RE = re.compile(r"[^\W_]+(?:['’][^\W_]+)*")
 
 
 def capitalize_filename(filename: str) -> str:
@@ -20,9 +20,13 @@ def capitalize_filename(filename: str) -> str:
     ext = path.suffix.lower()
     stem = path.stem
 
-    # Capitalize the first character of each word-like token (handles _, -, spaces, etc.)
-    # without altering internal casing like "Exs" or "McDonald".
-    capitalized_stem = WORD_START_RE.sub(lambda m: m.group(1).upper(), stem)
+    # Underscores and hyphens separate words, but are excluded from word matches.
+    # Preserve the rest of each word so internal casing like "Exs" is unchanged.
+    def capitalize_word(match: re.Match[str]) -> str:
+        word = match.group()
+        return word[0].upper() + word[1:] if word else word
+
+    capitalized_stem = WORD_RE.sub(capitalize_word, stem)
     return f"{capitalized_stem}{ext}"
 
 
